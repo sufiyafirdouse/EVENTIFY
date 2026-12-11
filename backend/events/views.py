@@ -1,4 +1,5 @@
 from django.db.models import F, Q
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import permissions, status, viewsets
@@ -44,6 +45,17 @@ class EventViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=('get',), url_path='search')
     def search(self, request):
         return self.list(request)
+
+    def destroy(self, request, *args, **kwargs):
+        event = self.get_object()
+        try:
+            self.perform_destroy(event)
+        except ProtectedError:
+            return Response(
+                {'detail': 'Cannot delete an event that has bookings.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=('post',), url_path='add-seats')
     def add_seats(self, request, pk=None):
