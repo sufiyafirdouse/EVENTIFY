@@ -18,18 +18,60 @@ class InsufficientSeats(Exception):
     pass
 
 
+class BookingNotOwned(Exception):
+    pass
+
+
+class BookingAlreadyCancelled(Exception):
+    pass
+
+
 def create_booking(*, user, event_id, tickets):
+    return _retry_sqlite_lock(
+        lambda: _create_booking_attempt(
+            user=user,
+            event_id=event_id,
+            tickets=tickets,
+        )
+    )
+
+
+def cancel_booking(*, booking_id, user):
+    return _retry_sqlite_lock(
+        lambda: _cancel_booking_attempt(booking_id=booking_id, user=user)
+    )
+
+
+def _create_booking_attempt(*, user, event_id, tickets):
     event = Event.objects.get(pk=event_id)
     if _event_has_started(event):
         raise EventAlreadyStarted('This event has already started.')
+    return _create_booking_with_locked_inventory(
+        user=user,
+        event_id=event_id,
+        tickets=tickets,
+    )
 
+
+def _cancel_booking_attempt(*, booking_id, user):
+    booking = Booking.objects.select_related('event').get(pk=booking_id)
+    if booking.user_id != user.pk:
+        raise BookingNotOwned('You can only cancel your own bookings.')
+    if booking.status == Booking.Status.CANCELLED:
+        raise BookingAlreadyCancelled('This booking has already been cancelled.')
+    if _event_has_started(booking.event):
+        raise EventAlreadyStarted('This booking can no longer be cancelled.')
+
+    return _cancel_booking_with_locked_inventory(
+        booking_id=booking_id,
+        user=user,
+    )
+
+
+def _retry_sqlite_lock(operation):
     for attempt in range(5):
         try:
-            return _create_booking_with_locked_inventory(
-                user=user,
-                event_id=event_id,
-                tickets=tickets,
-            )
+            return operation()
         except OperationalError as error:
             if (
                 connection.vendor != 'sqlite'
@@ -67,6 +109,32 @@ def _create_booking_with_locked_inventory(*, user, event_id, tickets):
         unit_price=unit_price,
         total_price=unit_price * tickets,
     )
+
+
+@transaction.atomic
+def _cancel_booking_with_locked_inventory(*, booking_id, user):
+    updated = Booking.objects.filter(
+        pk=booking_id,
+        user_id=user.pk,
+        status=Booking.Status.CONFIRMED,
+    ).update(status=Booking.Status.CANCELLED)
+
+    if updated == 0:
+        booking = Booking.objects.get(pk=booking_id)
+        if booking.user_id != user.pk:
+            raise BookingNotOwned('You can only cancel your own bookings.')
+        raise BookingAlreadyCancelled('This booking has already been cancelled.')
+
+    booking = Booking.objects.select_for_update().select_related('event').get(
+        pk=booking_id
+    )
+    if _event_has_started(booking.event):
+        raise EventAlreadyStarted('This booking can no longer be cancelled.')
+
+    Event.objects.filter(pk=booking.event_id).update(
+        available_seats=F('available_seats') + booking.tickets
+    )
+    return booking
 
 
 def _event_has_started(event):

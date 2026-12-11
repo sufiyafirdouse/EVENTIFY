@@ -1,11 +1,30 @@
 from rest_framework import generics, permissions, status
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from events.models import Event
 
+from .models import Booking
 from .serializers import BookingRequestSerializer, BookingSerializer
-from .services import EventAlreadyStarted, InsufficientSeats, create_booking
+from .services import (
+    BookingAlreadyCancelled,
+    BookingNotOwned,
+    EventAlreadyStarted,
+    InsufficientSeats,
+    cancel_booking,
+    create_booking,
+)
+
+
+class BookingListView(generics.ListAPIView):
+    serializer_class = BookingSerializer
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get_queryset(self):
+        return (
+            Booking.objects.filter(user=self.request.user)
+            .select_related('event')
+        )
 
 
 class BookingCreateView(generics.GenericAPIView):
@@ -36,3 +55,20 @@ class BookingCreateView(generics.GenericAPIView):
             BookingSerializer(booking).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class BookingCancelView(generics.GenericAPIView):
+    serializer_class = BookingSerializer
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def post(self, request, pk):
+        try:
+            booking = cancel_booking(booking_id=pk, user=request.user)
+        except Booking.DoesNotExist as error:
+            raise NotFound('Booking not found.') from error
+        except BookingNotOwned as error:
+            raise PermissionDenied(str(error)) from error
+        except (BookingAlreadyCancelled, EventAlreadyStarted) as error:
+            raise ValidationError({'detail': str(error)}) from error
+
+        return Response(BookingSerializer(booking).data, status=status.HTTP_200_OK)

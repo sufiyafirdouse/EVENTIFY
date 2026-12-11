@@ -174,3 +174,116 @@ class TestTicketBooking:
         self.event.refresh_from_db()
         assert self.event.available_seats == 0
         assert Booking.objects.count() == 1
+
+
+class TestBookingCancellation:
+    def setup_method(self):
+        user_model = get_user_model()
+        self.owner = user_model.objects.create_user(
+            email='owner@example.com',
+            password='OwnerPassword!42',
+            full_name='Booking Owner',
+        )
+        self.other_user = user_model.objects.create_user(
+            email='other@example.com',
+            password='OtherPassword!42',
+            full_name='Other Customer',
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.owner)
+        self.event = Event.objects.create(
+            event_code='CANCEL-001',
+            name='Cancellation Concert',
+            description='A future event.',
+            venue='Concert Hall',
+            category=Event.Category.CONCERT,
+            date=timezone.localdate() + timedelta(days=10),
+            time='19:30:00',
+            ticket_price=Decimal('30.00'),
+            available_seats=8,
+        )
+        self.booking = Booking.objects.create(
+            user=self.owner,
+            event=self.event,
+            tickets=2,
+            unit_price=Decimal('30.00'),
+            total_price=Decimal('60.00'),
+        )
+
+    def test_owner_can_cancel_and_restore_seats(self):
+        response = self.client.post(
+            f'/api/bookings/{self.booking.id}/cancel/',
+            format='json',
+        )
+
+        assert response.status_code == 200
+        self.booking.refresh_from_db()
+        self.event.refresh_from_db()
+        assert self.booking.status == Booking.Status.CANCELLED
+        assert self.event.available_seats == 10
+
+    def test_non_owner_cannot_cancel_booking(self):
+        other_client = APIClient()
+        other_client.force_authenticate(user=self.other_user)
+
+        response = other_client.post(
+            f'/api/bookings/{self.booking.id}/cancel/',
+            format='json',
+        )
+
+        assert response.status_code == 403
+        self.booking.refresh_from_db()
+        self.event.refresh_from_db()
+        assert self.booking.status == Booking.Status.CONFIRMED
+        assert self.event.available_seats == 8
+
+    def test_booking_cannot_be_cancelled_after_event_starts(self):
+        self.event.date = timezone.localdate() - timedelta(days=1)
+        self.event.save(update_fields=['date'])
+
+        response = self.client.post(
+            f'/api/bookings/{self.booking.id}/cancel/',
+            format='json',
+        )
+
+        assert response.status_code == 400
+        self.booking.refresh_from_db()
+        self.event.refresh_from_db()
+        assert self.booking.status == Booking.Status.CONFIRMED
+        assert self.event.available_seats == 8
+
+    def test_booking_cannot_be_cancelled_twice(self):
+        first_response = self.client.post(
+            f'/api/bookings/{self.booking.id}/cancel/',
+            format='json',
+        )
+        second_response = self.client.post(
+            f'/api/bookings/{self.booking.id}/cancel/',
+            format='json',
+        )
+
+        assert first_response.status_code == 200
+        assert second_response.status_code == 400
+        self.event.refresh_from_db()
+        assert self.event.available_seats == 10
+
+    def test_my_bookings_only_returns_the_authenticated_users_records(self):
+        other_booking = Booking.objects.create(
+            user=self.other_user,
+            event=self.event,
+            tickets=1,
+            unit_price=Decimal('30.00'),
+            total_price=Decimal('30.00'),
+        )
+
+        response = self.client.get('/api/bookings/')
+
+        assert response.status_code == 200
+        assert len(response.data) == 1
+        assert response.data[0]['id'] == self.booking.id
+        assert response.data[0]['id'] != other_booking.id
+
+    def test_my_bookings_requires_authentication(self):
+        response = APIClient().get('/api/bookings/')
+
+        assert response.status_code == 401
