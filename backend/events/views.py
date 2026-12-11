@@ -1,3 +1,58 @@
-from django.shortcuts import render
+from django.db.models import F, Q
+from django.utils import timezone
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.filters import SearchFilter
+from rest_framework.response import Response
 
-# Create your views here.
+from accounts.models import User
+
+from .filters import EventFilter
+from .models import Event
+from .serializers import AddSeatsSerializer, EventSerializer
+
+
+class AdminOrReadOnly(permissions.BasePermission):
+    def has_permission(self, request, view):
+        if request.method in permissions.SAFE_METHODS:
+            return True
+        return (
+            request.user.is_authenticated
+            and request.user.role == User.Role.ADMIN
+        )
+
+
+class EventViewSet(viewsets.ModelViewSet):
+    queryset = Event.objects.all()
+    serializer_class = EventSerializer
+    permission_classes = (AdminOrReadOnly,)
+    filter_backends = (DjangoFilterBackend, SearchFilter)
+    filterset_class = EventFilter
+    search_fields = ('name', 'venue')
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action in ('list', 'search'):
+            now = timezone.localtime()
+            queryset = queryset.filter(
+                Q(date__gt=now.date())
+                | Q(date=now.date(), time__gte=now.time())
+            )
+        return queryset
+
+    @action(detail=False, methods=('get',), url_path='search')
+    def search(self, request):
+        return self.list(request)
+
+    @action(detail=True, methods=('post',), url_path='add-seats')
+    def add_seats(self, request, pk=None):
+        event = self.get_object()
+        serializer = AddSeatsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        Event.objects.filter(pk=event.pk).update(
+            available_seats=F('available_seats') + serializer.validated_data['seats']
+        )
+        event.refresh_from_db()
+        return Response(EventSerializer(event).data, status=status.HTTP_200_OK)
