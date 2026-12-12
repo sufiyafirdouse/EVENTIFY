@@ -35,6 +35,13 @@ class EventViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = super().get_queryset()
         if self.action in ('list', 'search'):
+            if (
+                self.action == 'list'
+                and self.request.user.is_authenticated
+                and self.request.user.role == User.Role.ADMIN
+                and self.request.query_params.get('include_past') == 'true'
+            ):
+                return queryset
             now = timezone.localtime()
             queryset = queryset.filter(
                 Q(date__gt=now.date())

@@ -283,6 +283,33 @@ class TestBookingCancellation:
         assert response.data[0]['id'] == self.booking.id
         assert response.data[0]['id'] != other_booking.id
 
+    def test_admin_can_view_all_bookings(self):
+        Booking.objects.create(
+            user=self.other_user,
+            event=self.event,
+            tickets=1,
+            unit_price=Decimal('30.00'),
+            total_price=Decimal('30.00'),
+        )
+        user_model = get_user_model()
+        admin = user_model.objects.create_user(
+            email='bookingsadmin@example.com',
+            password='AdminPassword!42',
+            full_name='Bookings Admin',
+            role=user_model.Role.ADMIN,
+        )
+        admin_client = APIClient()
+        admin_client.force_authenticate(user=admin)
+
+        response = admin_client.get('/api/bookings/')
+
+        assert response.status_code == 200
+        assert len(response.data) == 2
+        assert {item['user_email'] for item in response.data} == {
+            'owner@example.com',
+            'other@example.com',
+        }
+
     def test_my_bookings_requires_authentication(self):
         response = APIClient().get('/api/bookings/')
 

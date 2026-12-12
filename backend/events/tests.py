@@ -127,6 +127,26 @@ class TestEventManagement:
         assert response.status_code == 200
         assert [item['event_code'] for item in response.data] == ['EVT-001']
 
+    def test_only_admins_can_request_past_events_for_management(self):
+        Event.objects.create(
+            **{
+                **self.event_data,
+                'event_code': 'EVT-PAST',
+                'date': (timezone.localdate() - timedelta(days=1)).isoformat(),
+            }
+        )
+        customer_response = self.customer_client.get(
+            '/api/events/?include_past=true'
+        )
+        admin_response = self.admin_client.get(
+            '/api/events/?include_past=true'
+        )
+
+        assert customer_response.status_code == 200
+        assert customer_response.data == []
+        assert admin_response.status_code == 200
+        assert [item['event_code'] for item in admin_response.data] == ['EVT-PAST']
+
     def test_search_filters_by_name_venue_category_date_and_price(self):
         Event.objects.create(**self.event_data)
         Event.objects.create(

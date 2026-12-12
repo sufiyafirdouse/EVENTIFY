@@ -11,12 +11,16 @@ class BookingRequestSerializer(serializers.Serializer):
 
 class BookingSerializer(serializers.ModelSerializer):
     event = EventSerializer(read_only=True)
+    user_email = serializers.EmailField(source='user.email', read_only=True)
+    user_full_name = serializers.CharField(source='user.full_name', read_only=True)
 
     class Meta:
         model = Booking
         fields = (
             'id',
             'user',
+            'user_email',
+            'user_full_name',
             'event',
             'tickets',
             'unit_price',

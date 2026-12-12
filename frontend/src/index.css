@@ -1,21 +1,73 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
 @import "tailwindcss";
 
 :root {
-  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #f8fafc;
-  background: #09090b;
+  font-family: 'DM Sans', sans-serif;
+  color: #f7f5f2;
+  background: #10100f;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  --page: #10100f;
+  --panel: #191918;
+  --panel-raised: #20201e;
+  --text: #f7f5f2;
+  --muted: #a4a19a;
+  --subtle: #706e68;
+  --line: rgba(255, 255, 255, 0.1);
+  --orange: #ff6b45;
+  --orange-bright: #ff825e;
+  --green: #83d6a2;
 }
 
 * {
   box-sizing: border-box;
 }
 
+html {
+  min-width: 320px;
+  scroll-behavior: smooth;
+}
+
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 80% -20%, rgba(255, 107, 69, 0.09), transparent 36rem),
+    var(--page);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  color: inherit;
+}
+
+::selection {
+  color: #15110f;
+  background: var(--orange);
+}
+
+:focus-visible {
+  outline: 2px solid var(--orange-bright);
+  outline-offset: 3px;
 }

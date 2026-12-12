@@ -2,6 +2,7 @@ from rest_framework import generics, permissions, status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from accounts.models import User
 from events.models import Event
 
 from .models import Booking
@@ -21,10 +22,10 @@ class BookingListView(generics.ListAPIView):
     permission_classes = (permissions.IsAuthenticated,)
 
     def get_queryset(self):
-        return (
-            Booking.objects.filter(user=self.request.user)
-            .select_related('event')
-        )
+        queryset = Booking.objects.select_related('event', 'user')
+        if self.request.user.role != User.Role.ADMIN:
+            queryset = queryset.filter(user=self.request.user)
+        return queryset
 
 
 class BookingCreateView(generics.GenericAPIView):
