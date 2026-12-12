@@ -1,0 +1,486 @@
+# PROJECT: EVENTIFY – Event Ticket Booking System
+Act as a Senior Full-Stack Software Engineer, UI/UX Designer, Backend Architect, and QA Engineer.
+
+I want to build a complete, production-quality Event Ticket Booking System as part of a technical assessment.
+
+The application must follow Test-Driven Development (TDD), clean architecture, SOLID principles, secure authentication, proper database management, and responsive frontend design.
+
+Do not build a basic demo. Build a complete, functional application.
+
+## 1. TECHNOLOGY STACK
+Frontend:
+
+- React.js
+- Vite
+- HTML5
+- CSS3
+- Tailwind CSS
+- JavaScript
+- Axios
+- React Router
+- Lucide React Icons
+Backend:
+
+- Python
+- Django
+- Django REST Framework
+- JWT Authentication
+- Django REST Framework Simple JWT
+Database:
+
+- PostgreSQL (preferred)
+- SQLite for local development if PostgreSQL is unavailable.
+Testing:
+
+- Pytest
+- Pytest-Django
+- Django REST Framework API tests
+Version Control:
+
+- Git
+- GitHub
+
+## 2. APPLICATION BRANDING
+Application Name: EVENTIFY
+
+Tagline: Discover Events. Book Experiences.
+
+Design Direction:
+Create a premium, modern event-booking platform inspired by leading event ticketing applications.
+
+Visual Style:
+
+- Deep charcoal and black backgrounds.
+- Electric orange as the primary accent.
+- White typography.
+- Subtle gradients.
+- Glassmorphism where appropriate.
+- Modern rounded cards.
+- Smooth hover animations.
+- Clean spacing and professional layouts.
+Typography:
+
+- Use modern Google Fonts.
+- Use bold headings and readable body text.
+The design must be responsive on desktop, tablet, and mobile.
+
+Avoid generic template designs.
+
+## 3. USER AUTHENTICATION
+Implement:
+
+- User registration.
+- User login.
+- JWT access and refresh tokens.
+- Secure password hashing.
+- Logout.
+- Authentication-protected routes.
+- Role-based access control.
+User roles:
+
+1. Customer
+2. Admin
+Registration fields:
+
+- Full name
+- Email
+- Password
+- Confirm password
+Only authorized administrators should have access to administrative functionality.
+
+Never allow users to register themselves as administrators.
+
+## 4. EVENT MANAGEMENT
+Each event must contain:
+
+- Unique ID.
+- Unique event code.
+- Event name.
+- Description.
+- Venue.
+- Category.
+- Event date.
+- Event time.
+- Ticket price.
+- Available seats.
+- Event image.
+Categories:
+
+- Concert
+- Conference
+- Sports
+- Theatre
+- Workshop
+- Technology
+- Entertainment
+Required API endpoints:
+
+POST /api/events/
+GET /api/events/
+GET /api/events/search/
+PUT /api/events/{id}/
+DELETE /api/events/{id}/
+POST /api/events/{id}/add-seats/
+
+Only administrators can create, update, delete events and add seats.
+
+All users should be able to view upcoming events.
+
+Implement search and filters:
+
+- Event name.
+- Venue.
+- Category.
+- Date range.
+- Minimum price.
+- Maximum price.
+
+## 5. TICKET BOOKING SYSTEM
+Implement ticket booking functionality.
+
+Endpoint:
+
+POST /api/events/{id}/book/
+
+Example request:
+
+{
+"tickets": 2
+}
+
+Business logic:
+
+1. Ticket count must be a positive whole number.
+2. Users cannot book more tickets than available seats.
+3. Past events cannot be booked.
+4. Seats must decrease after successful booking.
+5. Booking must be stored in the database.
+6. Total price must be calculated using the ticket price at booking time.
+7. Use database transactions and row-level locking where supported to prevent overselling.
+8. Invalid bookings must not modify seat availability.
+Booking record must contain:
+
+- Booking ID.
+- User.
+- Event.
+- Number of tickets.
+- Total price.
+- Booking date and time.
+- Booking status.
+Booking statuses:
+
+- Confirmed
+- Cancelled
+
+## 6. BOOKING CANCELLATION
+Endpoint:
+
+POST /api/bookings/{id}/cancel/
+
+Rules:
+
+- Only the booking owner can cancel.
+- Cancellation is allowed only before the event starts.
+- A booking cannot be cancelled twice.
+- Cancelled tickets must be returned to event availability.
+- Cancellation must be handled using database transactions.
+- Return meaningful error messages.
+
+## 7. FRONTEND PAGES
+Create the following pages:
+
+A. LANDING PAGE
+
+- Premium hero section.
+- Eventify branding.
+- Navigation bar.
+- Explore events button.
+- Featured events.
+- Popular categories.
+- Footer.
+B. REGISTER PAGE
+
+- Full name.
+- Email.
+- Password.
+- Confirm password.
+- Form validation.
+C. LOGIN PAGE
+
+- Email.
+- Password.
+- Login button.
+- Registration navigation.
+D. HOME / EXPLORE EVENTS
+
+- Display upcoming events.
+- Event cards with images.
+- Search bar.
+- Category filters.
+- Date filters.
+- Price filters.
+- Book Now button.
+E. EVENT DETAILS PAGE
+
+- Event image.
+- Event name.
+- Description.
+- Venue.
+- Date and time.
+- Ticket price.
+- Available seats.
+- Ticket quantity selector.
+- Booking button.
+F. MY BOOKINGS PAGE
+
+- Display logged-in user's bookings.
+- Event information.
+- Number of tickets.
+- Total price.
+- Booking status.
+- Booking date.
+- Cancel booking button when cancellation is allowed.
+G. ADMIN DASHBOARD
+
+Create a separate admin dashboard containing:
+
+- Total events.
+- Total bookings.
+- Total tickets sold.
+- Event management.
+- Add event form.
+- Edit event form.
+- Delete event functionality.
+- Add seats functionality.
+- Booking overview.
+
+## 8. BACKEND ARCHITECTURE
+Use clean Django application architecture.
+
+Suggested backend structure:
+
+backend/
+config/
+accounts/
+events/
+bookings/
+manage.py
+requirements.txt
+.env.example
+
+Separate:
+
+- Models
+- Serializers
+- Views
+- Services
+- Permissions
+- URLs
+- Tests
+Avoid putting all business logic inside views.
+
+Use service-layer functions for booking and cancellation logic.
+
+Implement appropriate HTTP status codes and meaningful API error responses.
+
+## 9. FRONTEND ARCHITECTURE
+Suggested structure:
+
+frontend/
+src/
+components/
+pages/
+layouts/
+services/
+context/
+hooks/
+assets/
+App.jsx
+main.jsx
+
+Use reusable React components.
+
+Use Axios for API communication.
+
+Use React Router for navigation.
+
+Implement:
+
+- Loading states.
+- Error states.
+- Success notifications.
+- Form validation.
+- Protected routes.
+- Admin-only routes.
+- Responsive layouts.
+
+## 10. TEST-DRIVEN DEVELOPMENT (MANDATORY)
+IMPORTANT:
+
+Follow RED → GREEN → REFACTOR.
+
+Write tests BEFORE implementing the corresponding functionality.
+
+Create meaningful tests for:
+
+Authentication:
+
+- Successful registration.
+- Duplicate email rejection.
+- Successful login.
+- Invalid credentials.
+- Protected endpoint access.
+Events:
+
+- Event creation by admin.
+- Event creation rejection for normal users.
+- Duplicate event code rejection.
+- Event update.
+- Event deletion.
+- Event searching and filtering.
+Bookings:
+
+- Successful booking.
+- Invalid ticket count.
+- Insufficient seats.
+- Booking past events.
+- Seat availability reduction.
+- Correct total price calculation.
+- Concurrent booking protection.
+Cancellation:
+
+- Successful cancellation.
+- Unauthorized cancellation.
+- Cancellation after event starts.
+- Duplicate cancellation rejection.
+- Seat restoration.
+Aim for high meaningful test coverage.
+
+Do not claim tests pass without actually running them.
+
+## 11. GIT WORKFLOW
+Use meaningful, frequent Git commits.
+
+Examples:
+
+test: add user registration tests
+feat: implement user registration
+test: add JWT authentication tests
+feat: implement JWT authentication
+test: add event management tests
+feat: implement event management APIs
+test: add ticket booking tests
+feat: implement ticket booking
+test: add cancellation tests
+feat: implement booking cancellation
+feat: build responsive React frontend
+docs: add project documentation
+
+AI CO-AUTHORSHIP:
+
+Whenever AI tools assist with a commit, include an appropriate AI co-author trailer.
+
+Example:
+
+Co-authored-by: GitHub Copilot [AI@users.noreply.github.com](mailto:AI@users.noreply.github.com)
+
+Do not falsely claim that AI tools were not used.
+
+## 12. README DOCUMENTATION
+Create a comprehensive README.md containing:
+
+- Project introduction.
+- Features.
+- Technology stack.
+- Application architecture.
+- Database design.
+- Installation instructions.
+- Backend setup.
+- Frontend setup.
+- Environment configuration.
+- API documentation.
+- How to run tests.
+- Test results.
+- Screenshots.
+- Git workflow.
+- My AI Usage section.
+The My AI Usage section must honestly explain:
+
+- Which AI tools were used.
+- How they helped.
+- What code or tests they assisted with.
+- What I manually reviewed and implemented.
+- My reflection on AI-assisted development.
+
+## 13. AI PROMPT HISTORY
+Create a prompts/ directory.
+
+Keep the original AI conversation exports for every AI session used during this assessment.
+
+Do not fabricate, summarize, or modify conversation histories.
+
+## 14. DEVELOPMENT INSTRUCTIONS
+IMPORTANT WORKFLOW:
+
+Do not generate the entire application in one response.
+
+Develop the application phase by phase.
+
+PHASE 1:
+
+- Inspect the current workspace.
+- Create the project structure.
+- Initialize Git.
+- Configure Django.
+- Configure React with Vite.
+- Configure Tailwind CSS.
+- Install dependencies.
+- Create environment example files.
+- Verify that frontend and backend start successfully.
+PHASE 2:
+
+- Design database models.
+- Write authentication tests.
+- Implement authentication.
+PHASE 3:
+
+- Write event management tests.
+- Implement event APIs.
+PHASE 4:
+
+- Write booking tests.
+- Implement ticket booking.
+PHASE 5:
+
+- Write cancellation tests.
+- Implement cancellation.
+PHASE 6:
+
+- Build React frontend pages and components.
+PHASE 7:
+
+- Integrate frontend with backend.
+PHASE 8:
+
+- Run all tests.
+- Fix errors.
+- Improve UI.
+- Prepare documentation.
+After completing each phase:
+
+1. Explain what was created.
+2. List the files modified.
+3. Show commands to run.
+4. Run relevant tests.
+5. Report actual results.
+6. Wait for my confirmation before proceeding to the next phase.
+Do not skip tests.
+Do not use fake API responses as a replacement for backend functionality.
+Do not hardcode authentication credentials.
+Do not expose secrets.
+Do not use an in-memory database.
+Do not invent test results.
+
+The final application must be functional, secure, maintainable, responsive, and suitable for a professional technical assessment.
+
+START WITH PHASE 1 ONLY.
