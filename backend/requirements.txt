@@ -7,3 +7,5 @@ psycopg[binary]
 pytest
 pytest-django
 python-dotenv
+razorpay>=1.4,<2
+setuptools<81

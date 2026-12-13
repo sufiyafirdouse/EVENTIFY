@@ -142,12 +142,12 @@ function EventsPage() {
           <input type="date" name="end_date" value={filters.end_date} onChange={updateFilter} />
         </label>
         <label className="price-input">
-          <span className="price-input__currency">$</span>
+          <span className="price-input__currency">₹</span>
           <span className="sr-only">Minimum price</span>
           <input type="number" min="0" name="min_price" value={filters.min_price} onChange={updateFilter} placeholder="Min" />
         </label>
         <label className="price-input">
-          <span className="price-input__currency">$</span>
+          <span className="price-input__currency">₹</span>
           <span className="sr-only">Maximum price</span>
           <input type="number" min="0" name="max_price" value={filters.max_price} onChange={updateFilter} placeholder="Max" />
         </label>

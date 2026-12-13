@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowRight, CalendarDays, Clock3, MapPin, TicketCheck } from 'lucide-react'
+import { ArrowRight, CalendarDays, CircleDollarSign, Clock3, MapPin, TicketCheck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import EmptyState from '../components/EmptyState'
 import ErrorState from '../components/ErrorState'
@@ -104,6 +104,7 @@ function BookingsPage() {
                     <span><MapPin size={14} /> {event.venue}</span>
                     <span><Clock3 size={14} /> {formatEventTime(event)}</span>
                     <span><TicketCheck size={14} /> {booking.tickets} {booking.tickets === 1 ? 'ticket' : 'tickets'}</span>
+                    <span><CircleDollarSign size={14} /> {booking.payment_status === 'paid' ? 'Paid online' : booking.payment_status === 'pending' ? 'Payment pending' : booking.payment_status === 'refund_pending' ? 'Refund processing' : booking.payment_status === 'refunded' ? 'Refunded' : booking.payment_method === 'offline' ? 'Pay at venue' : 'Payment failed'}</span>
                     <span><CalendarDays size={14} /> Booked {new Date(booking.booked_at).toLocaleDateString()}</span>
                   </div>
                   <div className="booking-row__bottom">

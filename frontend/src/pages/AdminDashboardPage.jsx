@@ -163,7 +163,9 @@ function AdminDashboardPage() {
 
   const confirmedBookings = bookings.filter((booking) => booking.status === 'confirmed')
   const ticketsSold = confirmedBookings.reduce((sum, booking) => sum + booking.tickets, 0)
-  const grossSales = confirmedBookings.reduce((sum, booking) => sum + Number(booking.total_price), 0)
+  const grossSales = confirmedBookings
+    .filter((booking) => booking.payment_status === 'paid')
+    .reduce((sum, booking) => sum + Number(booking.total_price), 0)
 
   return (
     <section className="wrap page-section admin-page">
@@ -257,7 +259,7 @@ function AdminDashboardPage() {
             ) : (
               <div className="table-wrap">
                 <table className="data-table">
-                  <thead><tr><th>Guest & event</th><th>Booked</th><th>Tickets</th><th>Total</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Guest & event</th><th>Booked</th><th>Tickets</th><th>Total</th><th>Payment</th><th>Status</th></tr></thead>
                   <tbody>
                     {bookings.map((booking) => (
                       <tr key={booking.id}>
@@ -269,6 +271,7 @@ function AdminDashboardPage() {
                         <td><Clock3 size={13} className="inline-icon" /> {new Date(booking.booked_at).toLocaleDateString()}</td>
                         <td>{booking.tickets}</td>
                         <td>{formatPrice(booking.total_price)}</td>
+                        <td>{booking.payment_status === 'paid' ? 'Razorpay · paid' : booking.payment_status === 'pending' ? 'Payment pending' : booking.payment_status === 'refund_pending' ? 'Refund processing' : booking.payment_status === 'refunded' ? 'Refunded' : booking.payment_method === 'offline' ? 'Pay at venue' : 'Payment failed'}</td>
                         <td><span className={`status-pill status-pill--${booking.status}`}>{booking.status}</span></td>
                       </tr>
                     ))}

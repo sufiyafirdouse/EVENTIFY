@@ -10,7 +10,9 @@ EVENTIFY is a full-stack event ticket booking application built with Django REST
 - Registration never accepts an administrator role from the client.
 - Role-protected administrator dashboard and event management.
 - Event catalog with search, category, date-range, and price filters.
-- Authenticated booking with transactional inventory updates and a price snapshot.
+- Authenticated ticket reservations with transactional inventory updates and a price snapshot.
+- Razorpay online payments in INR, verified by the backend and reconciled with signed webhooks.
+- Expiring ticket reservations are released on checkout cancellation/timeout; confirmed online cancellations initiate a refund.
 - Owner-only cancellation before an event starts; cancelled seats are restored.
 - Admin booking overview and event history, including past events.
 - Responsive layouts, loading/error/empty states, form validation, and notifications.
@@ -55,7 +57,7 @@ Business rules live in backend service functions rather than being embedded in A
 
 - **User** — email (unique, case-insensitive), full name, customer/admin role, password hash, and Django permission fields.
 - **Event** — unique event code, name, description, venue, category, date/time, ticket price, available seats, and optional image URL.
-- **Booking** — protected references to its user and event, ticket count, unit price and total captured at booking time, booking timestamp, and confirmed/cancelled status.
+- **Booking** — protected references to its user and event, ticket count, unit price and total captured at booking time, payment provider/status, gateway references, reservation expiry, booking timestamp, and pending/confirmed/cancelled status.
 
 Bookings protect their event and customer rows from deletion. Event deletion returns a conflict while bookings exist.
 
@@ -116,6 +118,17 @@ npm run dev
 
 Keep the frontend and backend terminals open. The app is at `http://127.0.0.1:5173/`. The frontend API base URL can be changed with `VITE_API_BASE_URL` in `frontend\.env`.
 
+### Razorpay test payments
+
+The app uses Razorpay Checkout for online-only ticket purchases. All event prices are interpreted and displayed as **INR**; existing local event price values are unchanged numerically and should be reviewed as rupee amounts.
+
+1. Create or sign in to a Razorpay account and select **Test Mode**. Copy its test Key ID and Key Secret to `backend\.env` as `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Keep both secrets on the backend; never use them in frontend environment variables or commit them.
+2. Restart Django after changing `.env`. The frontend loads Razorpay Checkout from `https://checkout.razorpay.com/v1/checkout.js`, so the browser needs internet access.
+3. Configure a Razorpay webhook for `payment.authorized`, `payment.captured`, and `order.paid`, using `<your-public-base-url>/api/bookings/payments/webhook/`. Put the exact webhook signing secret from the Razorpay dashboard in `RAZORPAY_WEBHOOK_SECRET`. For local webhook testing, expose the backend with a trusted HTTPS tunnel and use that URL; the browser payment callback also verifies the payment directly with the backend.
+4. Test with Razorpay's test-mode payment details. The server creates the order, reserves seats for 15 minutes, verifies the checkout signature and captured payment, and confirms the booking. Closing checkout releases the reservation. Expired reservations are also released when events/bookings are requested; a scheduled run of `python manage.py expire_pending_payments` can clean them up in the background.
+
+Only switch to live mode after completing the gateway's account onboarding and replacing all three Razorpay values with the corresponding **live** Key ID, Key Secret, and webhook secret. Test mode does not charge real money; live mode does. Canceled, late-captured payments are sent for refund; inspect the booking payment status if a refund is still processing.
+
 ### Environment configuration
 
 Backend settings are read from `backend\.env`; see [backend/.env.example](./backend/.env.example). SQLite is the default. To use PostgreSQL, set:
@@ -173,7 +186,7 @@ The registration endpoint does not expose a role field. Login takes `email` and 
 | `PUT`, `PATCH` | `/api/events/{id}/` | Admin | Update an event |
 | `DELETE` | `/api/events/{id}/` | Admin | Delete an event without bookings |
 | `POST` | `/api/events/{id}/add-seats/` | Admin | Add seats with `{"seats": 25}` |
-| `POST` | `/api/events/{id}/book/` | Authenticated | Book tickets |
+| `POST` | `/api/events/{id}/book/` | Authenticated | Create a Razorpay order and reserve tickets |
 
 Search query parameters:
 
@@ -192,6 +205,9 @@ An event body uses `event_code`, `name`, `description`, `venue`, `category`, `da
 | --- | --- | --- | --- |
 | `GET` | `/api/bookings/` | Authenticated | List the current user's bookings; admins can review all bookings |
 | `POST` | `/api/bookings/{id}/cancel/` | Owner | Cancel before the event starts and restore seats |
+| `POST` | `/api/bookings/payments/verify/` | Booking owner | Verify checkout signature and confirm captured payment |
+| `POST` | `/api/bookings/payments/{booking_id}/cancel/` | Booking owner | Release a pending checkout reservation |
+| `POST` | `/api/bookings/payments/webhook/` | Razorpay signature | Reconcile authorization, capture, and paid events |
 
 Booking body:
 
@@ -201,7 +217,7 @@ Booking body:
 }
 ```
 
-Invalid ticket quantities return `400`; insufficient inventory returns `409`. Cancellation rejects non-owners, already-cancelled bookings, and bookings for events that have started.
+Creating a booking starts a Razorpay order and temporarily reserves the requested seats. The browser sends the checkout result to `/api/bookings/payments/verify/`; the backend validates its signature, captures authorized payments, and confirms tickets only after capture. Signed `payment.authorized`, `payment.captured`, and `order.paid` webhooks reconcile payments if the browser callback is interrupted. Payment attempts expire after 15 minutes. Invalid ticket quantities return `400`; insufficient inventory returns `409`. Cancellation rejects non-owners, already-cancelled bookings, and bookings for events that have started. Refunds that the gateway reports as pending or that fail to start require review in the Razorpay dashboard.
 
 ## Tests and verification
 

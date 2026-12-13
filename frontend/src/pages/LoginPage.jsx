@@ -23,9 +23,12 @@ function LoginPage() {
     setSubmitting(true)
     setError('')
     try {
-      await login(form.email, form.password)
+      const user = await login(form.email, form.password)
       notify('Welcome back. Let’s find something worth going out for.')
-      navigate(location.state?.from || '/events', { replace: true })
+      navigate(
+        location.state?.from || (user.role === 'admin' ? '/admin' : '/events'),
+        { replace: true },
+      )
     } catch (requestError) {
       setError(getErrorMessage(requestError, 'We couldn’t sign you in. Check your details and try again.'))
     } finally {

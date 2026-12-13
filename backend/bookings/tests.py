@@ -1,15 +1,22 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
+import hashlib
+import hmac
+from itertools import count
+import json
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from events.models import Event
 from .models import Booking
+from .services import expire_pending_payments
 
 
 pytestmark = pytest.mark.django_db
@@ -25,7 +32,16 @@ class TestTicketBooking:
         )
         self.client = APIClient()
         self.client.force_authenticate(user=self.customer)
+        self._payment_gateway_patcher = patch('bookings.services._razorpay_client')
+        self.payment_gateway = self._payment_gateway_patcher.start()
+        order_ids = count(1)
+        self.payment_gateway.return_value.order.create.side_effect = (
+            lambda data: {'id': f'order_test_{next(order_ids)}'}
+        )
         self.event = self.create_event()
+
+    def teardown_method(self):
+        self._payment_gateway_patcher.stop()
 
     def create_event(self, **overrides):
         event_data = {
@@ -56,7 +72,10 @@ class TestTicketBooking:
         assert booking.tickets == 2
         assert booking.unit_price == Decimal('45.50')
         assert booking.total_price == Decimal('91.00')
-        assert booking.status == Booking.Status.CONFIRMED
+        assert response.data['booking_id'] == booking.id
+        assert booking.status == Booking.Status.PENDING_PAYMENT
+        assert booking.payment_method == Booking.PaymentMethod.RAZORPAY
+        assert booking.payment_status == Booking.PaymentStatus.PENDING
         self.event.refresh_from_db()
         assert self.event.available_seats == 8
 
@@ -314,3 +333,393 @@ class TestBookingCancellation:
         response = APIClient().get('/api/bookings/')
 
         assert response.status_code == 401
+
+
+class TestRazorpayPayments:
+    def setup_method(self):
+        user_model = get_user_model()
+        self.customer = user_model.objects.create_user(
+            email='online-booker@example.com',
+            password='OnlineBookerPassword!42',
+            full_name='Online Booker',
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.customer)
+        self.event = Event.objects.create(
+            event_code='ONLINE-001',
+            name='Online Concert',
+            description='A future online-payment event.',
+            venue='City Arena',
+            category=Event.Category.CONCERT,
+            date=timezone.localdate() + timedelta(days=10),
+            time='19:30:00',
+            ticket_price=Decimal('45.50'),
+            available_seats=10,
+        )
+
+    def create_pending_booking(self, **overrides):
+        fields = {
+            'user': self.customer,
+            'event': self.event,
+            'tickets': 1,
+            'unit_price': self.event.ticket_price,
+            'total_price': self.event.ticket_price,
+            'payment_method': Booking.PaymentMethod.RAZORPAY,
+            'payment_status': Booking.PaymentStatus.PENDING,
+            'status': Booking.Status.PENDING_PAYMENT,
+            'gateway_order_id': 'order_test_123',
+            'expires_at': timezone.now() + timedelta(minutes=15),
+        }
+        fields.update(overrides)
+        return Booking.objects.create(**fields)
+
+    @override_settings(
+        RAZORPAY_KEY_ID='rzp_test_public',
+        RAZORPAY_KEY_SECRET='test-secret',
+        PAYMENT_CURRENCY='INR',
+    )
+    @patch('bookings.services._razorpay_client')
+    def test_create_payment_order_reserves_seats_and_returns_inr_order(
+        self,
+        get_client,
+    ):
+        gateway = get_client.return_value
+        gateway.order.create.return_value = {'id': 'order_test_123'}
+
+        response = self.client.post(
+            f'/api/events/{self.event.id}/book/',
+            {'tickets': 2},
+            format='json',
+        )
+
+        assert response.status_code == 201
+        assert response.data['order_id'] == 'order_test_123'
+        assert response.data['amount'] == 9100
+        assert response.data['currency'] == 'INR'
+        assert response.data['key_id'] == 'rzp_test_public'
+        booking = Booking.objects.get()
+        assert booking.status == Booking.Status.PENDING_PAYMENT
+        assert booking.payment_status == Booking.PaymentStatus.PENDING
+        assert booking.payment_method == Booking.PaymentMethod.RAZORPAY
+        assert booking.gateway_order_id == 'order_test_123'
+        gateway.order.create.assert_called_once_with({
+            'amount': 9100,
+            'currency': 'INR',
+            'receipt': f'booking-{booking.pk}',
+            'notes': {'booking_id': str(booking.pk)},
+        })
+        self.event.refresh_from_db()
+        assert self.event.available_seats == 8
+
+    @override_settings(
+        RAZORPAY_KEY_ID='rzp_test_public',
+        RAZORPAY_KEY_SECRET='test-secret',
+        PAYMENT_CURRENCY='INR',
+    )
+    def test_payment_verification_rejects_an_invalid_signature(self):
+        booking = self.create_pending_booking()
+
+        response = self.client.post(
+            '/api/bookings/payments/verify/',
+            {
+                'booking_id': booking.id,
+                'razorpay_order_id': 'order_test_123',
+                'razorpay_payment_id': 'pay_test_123',
+                'razorpay_signature': 'invalid-signature',
+            },
+            format='json',
+        )
+
+        assert response.status_code == 400
+        booking.refresh_from_db()
+        assert booking.payment_status == Booking.PaymentStatus.PENDING
+        assert booking.status == Booking.Status.PENDING_PAYMENT
+
+    @override_settings(
+        RAZORPAY_KEY_ID='rzp_test_public',
+        RAZORPAY_KEY_SECRET='test-secret',
+        PAYMENT_CURRENCY='INR',
+    )
+    @patch('bookings.services._razorpay_client')
+    def test_valid_captured_payment_confirms_the_booking(self, get_client):
+        booking = self.create_pending_booking()
+        gateway = get_client.return_value
+        gateway.payment.fetch.return_value = {
+            'id': 'pay_test_123',
+            'order_id': 'order_test_123',
+            'status': 'captured',
+        }
+        signature = hmac.new(
+            b'test-secret',
+            b'order_test_123|pay_test_123',
+            hashlib.sha256,
+        ).hexdigest()
+
+        response = self.client.post(
+            '/api/bookings/payments/verify/',
+            {
+                'booking_id': booking.id,
+                'razorpay_order_id': 'order_test_123',
+                'razorpay_payment_id': 'pay_test_123',
+                'razorpay_signature': signature,
+            },
+            format='json',
+        )
+
+        assert response.status_code == 200
+        assert response.data['status'] == Booking.Status.CONFIRMED
+        assert response.data['payment_status'] == Booking.PaymentStatus.PAID
+        booking.refresh_from_db()
+        assert booking.gateway_payment_id == 'pay_test_123'
+
+    @override_settings(
+        RAZORPAY_KEY_ID='rzp_test_public',
+        RAZORPAY_KEY_SECRET='test-secret',
+        PAYMENT_CURRENCY='INR',
+    )
+    @patch('bookings.services._razorpay_client')
+    def test_authorized_payment_is_captured_before_booking_confirmation(
+        self,
+        get_client,
+    ):
+        booking = self.create_pending_booking()
+        gateway = get_client.return_value
+        gateway.payment.fetch.return_value = {
+            'id': 'pay_test_123',
+            'order_id': 'order_test_123',
+            'status': 'authorized',
+        }
+        gateway.payment.capture.return_value = {
+            'id': 'pay_test_123',
+            'order_id': 'order_test_123',
+            'status': 'captured',
+        }
+        signature = hmac.new(
+            b'test-secret',
+            b'order_test_123|pay_test_123',
+            hashlib.sha256,
+        ).hexdigest()
+
+        response = self.client.post(
+            '/api/bookings/payments/verify/',
+            {
+                'booking_id': booking.id,
+                'razorpay_order_id': 'order_test_123',
+                'razorpay_payment_id': 'pay_test_123',
+                'razorpay_signature': signature,
+            },
+            format='json',
+        )
+
+        assert response.status_code == 200
+        assert response.data['payment_status'] == Booking.PaymentStatus.PAID
+        gateway.payment.capture.assert_called_once_with(
+            'pay_test_123',
+            4550,
+            {'currency': 'INR'},
+        )
+
+    @override_settings(
+        RAZORPAY_KEY_ID='rzp_test_public',
+        RAZORPAY_KEY_SECRET='test-secret',
+        RAZORPAY_WEBHOOK_SECRET='webhook-secret',
+    )
+    @patch('bookings.services._razorpay_client')
+    def test_authorized_payment_webhook_captures_and_confirms(
+        self,
+        get_client,
+    ):
+        booking = self.create_pending_booking()
+        gateway = get_client.return_value
+        gateway.payment.capture.return_value = {
+            'id': 'pay_test_123',
+            'order_id': 'order_test_123',
+            'status': 'captured',
+        }
+        body = json.dumps({
+            'event': 'payment.authorized',
+            'payload': {
+                'payment': {
+                    'entity': {
+                        'id': 'pay_test_123',
+                        'order_id': 'order_test_123',
+                        'status': 'authorized',
+                    },
+                },
+            },
+        }).encode()
+        signature = hmac.new(
+            b'webhook-secret',
+            body,
+            hashlib.sha256,
+        ).hexdigest()
+
+        response = APIClient().post(
+            '/api/bookings/payments/webhook/',
+            data=body,
+            content_type='application/json',
+            HTTP_X_RAZORPAY_SIGNATURE=signature,
+        )
+
+        assert response.status_code == 200
+        gateway.payment.capture.assert_called_once_with(
+            'pay_test_123',
+            4550,
+            {'currency': 'INR'},
+        )
+        booking.refresh_from_db()
+        assert booking.status == Booking.Status.CONFIRMED
+        assert booking.payment_status == Booking.PaymentStatus.PAID
+
+    def test_expired_payment_reservation_cancels_and_restores_inventory(self):
+        booking = self.create_pending_booking(
+            expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        self.event.available_seats = 9
+        self.event.save(update_fields=['available_seats'])
+
+        expire_pending_payments()
+
+        booking.refresh_from_db()
+        self.event.refresh_from_db()
+        assert booking.status == Booking.Status.CANCELLED
+        assert booking.payment_status == Booking.PaymentStatus.FAILED
+        assert self.event.available_seats == 10
+
+    @override_settings(RAZORPAY_KEY_ID='', RAZORPAY_KEY_SECRET='')
+    def test_missing_gateway_credentials_fail_clearly_and_release_inventory(self):
+        response = self.client.post(
+            f'/api/events/{self.event.id}/book/',
+            {'tickets': 2},
+            format='json',
+        )
+
+        assert response.status_code == 503
+        booking = Booking.objects.get()
+        assert booking.status == Booking.Status.CANCELLED
+        self.event.refresh_from_db()
+        assert self.event.available_seats == 10
+
+    @override_settings(
+        RAZORPAY_KEY_ID='rzp_test_public',
+        RAZORPAY_KEY_SECRET='test-secret',
+        RAZORPAY_WEBHOOK_SECRET='webhook-secret',
+    )
+    def test_signed_payment_captured_webhook_confirms_booking_idempotently(self):
+        booking = Booking.objects.create(
+            user=self.customer,
+            event=self.event,
+            tickets=1,
+            unit_price=self.event.ticket_price,
+            total_price=self.event.ticket_price,
+            payment_method=Booking.PaymentMethod.RAZORPAY,
+            payment_status=Booking.PaymentStatus.PENDING,
+            status=Booking.Status.PENDING_PAYMENT,
+            gateway_order_id='order_test_123',
+            expires_at=timezone.now() + timedelta(minutes=15),
+        )
+        body = json.dumps({
+            'event': 'payment.captured',
+            'payload': {
+                'payment': {
+                    'entity': {
+                        'id': 'pay_test_123',
+                        'order_id': 'order_test_123',
+                        'status': 'captured',
+                    },
+                },
+            },
+        }).encode()
+        signature = hmac.new(
+            b'webhook-secret',
+            body,
+            hashlib.sha256,
+        ).hexdigest()
+
+        first_response = APIClient().post(
+            '/api/bookings/payments/webhook/',
+            data=body,
+            content_type='application/json',
+            HTTP_X_RAZORPAY_SIGNATURE=signature,
+        )
+        second_response = APIClient().post(
+            '/api/bookings/payments/webhook/',
+            data=body,
+            content_type='application/json',
+            HTTP_X_RAZORPAY_SIGNATURE=signature,
+        )
+
+        assert first_response.status_code == 200
+        assert second_response.status_code == 200
+        booking.refresh_from_db()
+        assert booking.status == Booking.Status.CONFIRMED
+        assert booking.payment_status == Booking.PaymentStatus.PAID
+        assert booking.gateway_payment_id == 'pay_test_123'
+
+    @override_settings(RAZORPAY_WEBHOOK_SECRET='webhook-secret')
+    def test_invalid_webhook_signature_is_rejected(self):
+        response = APIClient().post(
+            '/api/bookings/payments/webhook/',
+            data=b'{"event":"payment.captured"}',
+            content_type='application/json',
+            HTTP_X_RAZORPAY_SIGNATURE='invalid',
+        )
+
+        assert response.status_code == 400
+
+    @override_settings(
+        RAZORPAY_KEY_ID='rzp_test_public',
+        RAZORPAY_KEY_SECRET='test-secret',
+        RAZORPAY_WEBHOOK_SECRET='webhook-secret',
+    )
+    @patch('bookings.services._razorpay_client')
+    def test_late_captured_payment_is_refunded_once(self, get_client):
+        booking = self.create_pending_booking(
+            expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        self.event.available_seats = 9
+        self.event.save(update_fields=['available_seats'])
+        gateway = get_client.return_value
+        gateway.payment.refund.return_value = {
+            'id': 'rfnd_test_123',
+            'status': 'processed',
+        }
+        body = json.dumps({
+            'event': 'payment.captured',
+            'payload': {
+                'payment': {
+                    'entity': {
+                        'id': 'pay_test_123',
+                        'order_id': 'order_test_123',
+                        'status': 'captured',
+                    },
+                },
+            },
+        }).encode()
+        signature = hmac.new(
+            b'webhook-secret',
+            body,
+            hashlib.sha256,
+        ).hexdigest()
+
+        first_response = APIClient().post(
+            '/api/bookings/payments/webhook/',
+            data=body,
+            content_type='application/json',
+            HTTP_X_RAZORPAY_SIGNATURE=signature,
+        )
+        second_response = APIClient().post(
+            '/api/bookings/payments/webhook/',
+            data=body,
+            content_type='application/json',
+            HTTP_X_RAZORPAY_SIGNATURE=signature,
+        )
+
+        assert first_response.status_code == 200
+        assert second_response.status_code == 200
+        gateway.payment.refund.assert_called_once_with('pay_test_123')
+        booking.refresh_from_db()
+        self.event.refresh_from_db()
+        assert booking.status == Booking.Status.CANCELLED
+        assert booking.payment_status == Booking.PaymentStatus.REFUNDED
+        assert self.event.available_seats == 10

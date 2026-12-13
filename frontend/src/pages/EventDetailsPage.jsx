@@ -7,6 +7,7 @@ import { useAuth } from '../hooks/useAuth'
 import { useToast } from '../hooks/useToast'
 import api from '../services/api'
 import { getErrorMessage } from '../services/errors'
+import { loadRazorpay } from '../services/razorpay'
 import { formatEventDate, formatEventTime, formatPrice } from '../utils/events'
 
 function EventDetailsPage() {
@@ -70,12 +71,72 @@ function EventDetailsPage() {
     }
 
     setBooking(true)
+    let order
     try {
-      await api.post(`events/${id}/book/`, { tickets: quantity })
-      notify(`${quantity} ${quantity === 1 ? 'ticket' : 'tickets'} reserved. See you there!`)
-      navigate('/bookings')
+      const { data } = await api.post(`events/${id}/book/`, { tickets: quantity })
+      order = data
+      await loadRazorpay()
+      const checkout = new window.Razorpay({
+        key: order.key_id,
+        amount: order.amount,
+        currency: order.currency,
+        name: order.name,
+        description: order.description,
+        order_id: order.order_id,
+        prefill: {
+          name: user.full_name,
+          email: user.email,
+        },
+        handler: async (payment) => {
+          try {
+            const { data: bookingData } = await api.post('bookings/payments/verify/', {
+              booking_id: order.booking_id,
+              razorpay_order_id: payment.razorpay_order_id,
+              razorpay_payment_id: payment.razorpay_payment_id,
+              razorpay_signature: payment.razorpay_signature,
+            })
+            if (bookingData.payment_status === 'paid') {
+              notify('Payment successful. Your tickets are confirmed.')
+            } else {
+              notify('Payment received. Your booking confirmation is processing.')
+            }
+            navigate('/bookings')
+          } catch (requestError) {
+            notify(getErrorMessage(requestError, 'Payment confirmation is pending. Check My bookings shortly.'), 'error')
+            navigate('/bookings')
+          }
+        },
+        modal: {
+          ondismiss: async () => {
+            try {
+              await api.post(`bookings/payments/${order.booking_id}/cancel/`)
+            } catch (requestError) {
+              if (requestError.response?.status !== 409) {
+                notify(getErrorMessage(requestError, 'Checkout closed, but the ticket reservation could not be released.'), 'error')
+              }
+            }
+          },
+        },
+        theme: { color: '#ff6848' },
+      })
+      checkout.on('payment.failed', ({ error: paymentError }) => {
+        notify(
+          paymentError.description || 'Payment attempt failed. You can retry or close checkout.',
+          'error',
+        )
+      })
+      checkout.open()
     } catch (requestError) {
-      notify(getErrorMessage(requestError, 'Your booking could not be completed.'), 'error')
+      if (order) {
+        try {
+          await api.post(`bookings/payments/${order.booking_id}/cancel/`)
+        } catch (cancelError) {
+          if (cancelError.response?.status !== 409) {
+            notify(getErrorMessage(cancelError, 'The payment reservation could not be released.'), 'error')
+          }
+        }
+      }
+      notify(getErrorMessage(requestError, 'Online payment could not be started.'), 'error')
     } finally {
       setBooking(false)
     }
@@ -158,9 +219,9 @@ function EventDetailsPage() {
             onClick={handleBooking}
             disabled={booking || event.available_seats < 1}
           >
-            {booking ? <span className="spinner spinner--small" /> : <><TicketCheck size={17} /> {user ? 'Book tickets' : 'Sign in to book'}</>}
+            {booking ? <span className="spinner spinner--small" /> : <><TicketCheck size={17} /> {user ? `Pay ${formatPrice(subtotal)}` : 'Sign in to book'}</>}
           </button>
-          <p className="booking-card__fine">No hidden fees. Your confirmation is instant.</p>
+          <p className="booking-card__fine">Secure online payment in INR via Razorpay. Tickets confirm after payment succeeds.</p>
           <div className="booking-card__secure"><span>✳</span> A real plan. A real good time. <ArrowUpRight size={14} /></div>
         </aside>
       </div>

@@ -8,6 +8,7 @@ from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
 from accounts.models import User
+from bookings.services import expire_pending_payments
 
 from .filters import EventFilter
 from .models import Event
@@ -35,6 +36,7 @@ class EventViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = super().get_queryset()
         if self.action in ('list', 'search'):
+            expire_pending_payments()
             if (
                 self.action == 'list'
                 and self.request.user.is_authenticated
